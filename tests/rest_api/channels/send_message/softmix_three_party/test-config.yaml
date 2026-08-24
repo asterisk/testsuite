@@ -1,0 +1,57 @@
+testinfo:
+    summary: Characterize sendMessage in a softmix bridge with three PJSIP members
+    description: |
+        Characterization test L2, from the plan. Three PJSIP legs (alice, bob,
+        carol) sit in one mixing bridge. sendMessage goes to alice. The test
+        records what each leg receives and what the app gets as status events.
+        It does not judge which behavior is correct. The scope decision is
+        still open and is not made here.
+
+        Scope note: the app sends on a PJSIP channel, so the request is handled
+        by chan_pjsip_indicate() directly and never crosses the bridge. This
+        test therefore does NOT cover the softmix case that matters, an app on
+        a Local channel behind a softmix bridge.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: softmix_three_party.SoftmixThreeParty
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/softmix_three_party/configs'
+    stop-on-end: False
+
+scenario-config:
+    sipp:
+        - { 'scenario': 'bob_answer.xml', '-i': '127.0.0.1', '-p': '5062', '-timeout': '30s' }
+        - { 'scenario': 'carol_answer.xml', '-i': '127.0.0.1', '-p': '5063', '-timeout': '30s' }
+        - { 'scenario': 'alice_accept.xml', '-p': '5061', '-timeout': '30s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : res_ari_bridges
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

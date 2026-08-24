@@ -1,0 +1,50 @@
+testinfo:
+    summary: Verify the delivery status still reaches the app after a masquerade
+    description: |
+        Bug 2 of PR 2118. The app originates a PJSIP channel and subscribes to
+        it explicitly, so its events survive the end of the Stasis session. It
+        sends a MESSAGE. The SIPp UAS holds the 200 OK for two seconds. In that
+        time AMI Redirect masquerades the channel. The app must still get one
+        ChannelMessageDeliveryStatus event, status delivered, naming the
+        surviving channel. This is RED on the current tree: the event is lost.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: masquerade_status.MasqueradeStatus
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/delivery_status_after_masquerade/configs'
+    stop-on-end: False
+
+scenario-config:
+    sipp:
+        - { 'scenario': 'bob_slow_message.xml', '-i': '127.0.0.1', '-p': '5062', '-timeout': '30s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

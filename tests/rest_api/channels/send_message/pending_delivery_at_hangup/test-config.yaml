@@ -1,0 +1,55 @@
+testinfo:
+    summary: Verify a MESSAGE still pending at hangup gets no status, only ChannelDestroyed
+    description: |
+        Guard G1, contract decided 2026-11-11. The app originates a PJSIP
+        channel and subscribes to it explicitly, so its events survive the end
+        of the Stasis session. It sends a MESSAGE. The SIPp UAS holds the 200 OK
+        for two seconds. The app hangs up the channel while the MESSAGE is still
+        pending.
+
+        A delivery status travels as a frame on the channel. At hangup nobody
+        reads the channel any more, so the status has nowhere to go and the app
+        gets NONE. The app learns that the outcome is unknown from the
+        ChannelDestroyed event for that channel. This test pins that contract,
+        so it expects zero status events and one ChannelDestroyed.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: pending_hangup.PendingHangup
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/pending_delivery_at_hangup/configs'
+    stop-on-end: False
+
+scenario-config:
+    sipp:
+        - { 'scenario': 'bob_slow_message.xml', '-i': '127.0.0.1', '-p': '5062', '-timeout': '30s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

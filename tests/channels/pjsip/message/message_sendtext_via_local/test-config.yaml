@@ -1,0 +1,34 @@
+testinfo:
+    summary: 'Dialplan SendText() toward a Local channel behaves as before (guard).'
+    description: |
+        Guard test for the ARI sendMessage control frame rework. A SIPp call
+        is bridged by Dial() to Local;1. SendText() runs on Local;2, goes
+        through the Local pair and the bridge, and chan_pjsip sends it as an
+        in-dialog MESSAGE with a plain text body. This is today's behavior
+        and must not change, because the rework must not touch core_local,
+        SendText or MessageSend.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+properties:
+    dependencies:
+        - app : 'sipp'
+        - asterisk : 'res_pjsip'
+        - asterisk : 'chan_pjsip'
+        - asterisk : 'res_pjsip_messaging'
+    tags:
+        - pjsip
+
+test-modules:
+    test-object:
+        config-section: test-object-config
+        typename: 'sipp.SIPpTestCase'
+
+test-object-config:
+    memcheck-delay-stop: 7
+    reactor-timeout: 20
+    test-iterations:
+        -
+             scenarios:
+                - { 'key-args': { 'scenario':'recv_message.xml', '-p':'5061', '-timeout':'15s' } }

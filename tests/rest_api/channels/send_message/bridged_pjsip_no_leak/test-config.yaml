@@ -1,0 +1,60 @@
+testinfo:
+    summary: Verify sendMessage on one PJSIP leg is not forwarded to the bridge peer
+    description: |
+        Guard test for the ARI sendMessage control frame rework. Two PJSIP
+        legs, alice and bob, sit in one ARI bridge. The application calls
+        sendMessage on alice. Alice must receive the MESSAGE. Bob must see
+        nothing, because SIPp fails the bob scenario on any request other
+        than BYE. The application must get exactly one delivery status event
+        and Asterisk must not log "Don't know how to indicate condition".
+
+        The rework sends a control frame over the bridge. This test protects
+        against that frame leaking to the other leg.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: bridged_legs.BridgedLegsScenario
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/configs'
+    stop-on-end: False
+
+scenario-config:
+    request_id: 'bridged-no-leak'
+    expect-status: 'delivered'
+    forbidden-log:
+        - "Don't know how to indicate condition"
+        - "FRACK!"
+    sipp:
+        - { 'scenario': 'bob_answer.xml', '-i': '127.0.0.1', '-p': '5062', '-timeout': '30s' }
+        - { 'scenario': 'alice_accept.xml', '-p': '5061', '-timeout': '30s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : res_ari_bridges
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

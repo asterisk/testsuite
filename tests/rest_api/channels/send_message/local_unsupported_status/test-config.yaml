@@ -1,0 +1,51 @@
+testinfo:
+    summary: Verify sendMessage on a Local channel with no sender gets an unsupported status
+    description: |
+        Create a Local channel that answers and enters Stasis, then call
+        channel sendMessage on one half. Nothing behind the pair can send the
+        message. Local passes the REQUEST frame to the other half, and the
+        Stasis loop there answers with a status. Verify HTTP 202 and a
+        ChannelMessageDeliveryStatus event with status unsupported.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: send_message.SendMessageScenario
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/configs'
+    stop-on-end: False
+
+scenario-config:
+    originate:
+        endpoint: 'Local/s@send-message-local'
+        app: 'testsuite'
+    requests:
+        -
+            request_id: 'non-pjsip'
+            params:
+                content_type: 'text/plain'
+                body: 'Nobody can deliver this'
+            expect: 202
+            event:
+                status: 'unsupported'
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : app_stasis
+    tags:
+        - ARI
