@@ -1,6 +1,6 @@
 # These packages are required if running the testsuite with
 # the realtime_converter
-SQLAlchemy==2.0.30
-alembic==1.13.1
-psycopg2==2.9.9;python_version<"3.15"
+SQLAlchemy==2.0.45
+alembic==1.18.4
+psycopg2==2.9.11;python_version<"3.15"
 psycopg2>=2.9.12;python_version>="3.15"
