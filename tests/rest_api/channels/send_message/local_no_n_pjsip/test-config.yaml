@@ -1,0 +1,49 @@
+testinfo:
+    summary: Guard the Local to PJSIP path with a Local pair without /n and a MESSAGE
+    description: |
+        Guard L5, rebuilt. A SIPp UAC calls in over PJSIP. The
+        dialplan Dials Local/s@stasis-leg WITHOUT /n. The PJSIP leg is bridged
+        to Local;1, the app is on Local;2 and calls sendMessage on it. The test
+        records whether LocalOptimizationBegin and LocalOptimizationEnd fire,
+        and what the app receives. It does not judge the behavior.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: local_no_n_pjsip.LocalNoNPjsip
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/local_no_n_pjsip/configs'
+    stop-on-end: False
+
+scenario-config:
+    sipp:
+        - { 'scenario': 'plain_text_accept.xml', '-p': '5061', '-timeout': '30s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

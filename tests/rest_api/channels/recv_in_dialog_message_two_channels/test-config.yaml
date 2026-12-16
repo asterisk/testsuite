@@ -1,0 +1,55 @@
+testinfo:
+    summary: Verify one ChannelMessageReceived per channel for a PJSIP leg and the Local channel behind it
+    description: |
+        A SIPp call enters Asterisk over PJSIP and is bridged by Dial() to
+        Local;1. The ARI application controls Local;2 and also subscribes to
+        the PJSIP leg. The remote endpoint sends an in-dialog SIP MESSAGE on
+        the PJSIP leg. Verify the application receives exactly two
+        ChannelMessageReceived events, one naming the PJSIP leg and one
+        naming Local;2, each with the message body, and no further event.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/recv_in_dialog_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: recv_in_dialog_message.RecvInDialogMessage
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/recv_in_dialog_message_two_channels/configs'
+    stop-on-end: False
+
+scenario-config:
+    subscribe-pjsip-leg: True
+    expected-count: 1
+    expected-pjsip-count: 1
+    sipp:
+        - { 'scenario': 'send_in_dialog_message.xml', '-p': '5061', '-timeout': '30s' }
+    expected:
+        body: "Watson, come here.\r\n"
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

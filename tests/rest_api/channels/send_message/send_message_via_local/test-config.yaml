@@ -1,0 +1,61 @@
+testinfo:
+    summary: Verify ARI sendMessage works on a Local channel bridged to a PJSIP leg
+    description: |
+        A SIPp UAS call enters Asterisk over PJSIP and is bridged by Dial() to
+        Local;1. The ARI application controls Local;2 only. Call sendMessage on
+        Local;2 and verify the in-dialog MESSAGE reaches the SIPp endpoint on
+        the PJSIP leg, and that the application receives one terminal
+        ChannelMessageDeliveryStatus event for its request_id.
+
+        AI assistance: this test was written with Claude Code (Anthropic)
+        and reviewed by the author.
+
+test-modules:
+    add-to-search-path:
+        - 'tests/rest_api/channels/send_message'
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: send_message.SendMessageScenario
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/send_message/configs'
+    stop-on-end: False
+
+scenario-config:
+    send-delay: 1.0
+    sipp:
+        - { 'scenario': 'plain_text_accept.xml', '-p': '5061', '-timeout': '30s' }
+    requests:
+        -
+            request_id: 'via-local'
+            params:
+                content_type: 'text/plain'
+                body: 'Hello from ARI plain text'
+            expect: 202
+            event:
+                status: 'delivered'
+                sip_status_code: 200
+                reason: 'OK'
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_applications
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_stasis
+    tags:
+        - ARI
+        - pjsip

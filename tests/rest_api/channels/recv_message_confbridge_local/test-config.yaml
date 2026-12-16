@@ -1,0 +1,48 @@
+testinfo:
+    summary: Verify received messages through Local channels and ConfBridge
+    description: |
+        Two PJSIP callers join a ConfBridge through separate Local channel pairs.
+        One caller sends an in-dialog text MESSAGE. The other caller receives it.
+        An ARI application subscribes to all channels and checks the received
+        message events on the sending PJSIP channel and the two reading Local
+        halves. The receiving PJSIP channel must not raise a received event.
+
+        AI assistance: this test was written using AI assistance.
+
+test-modules:
+    add-test-to-search-path: True
+    test-object:
+        typename: ari.AriBaseTestObject
+        config-section: test-object-config
+    modules:
+        -
+            typename: confbridge_local.ConfBridgeLocal
+            config-section: scenario-config
+
+test-object-config:
+    config-path: 'tests/rest_api/channels/recv_message_confbridge_local/configs'
+    subscribe-all: True
+    reactor-timeout: 60
+
+scenario-config:
+    sipp:
+        - { 'scenario': 'message_recv.xml', '-p': '5061', '-s': 'receiver', '-timeout': '40s' }
+        - { 'scenario': 'message_send.xml', '-p': '5062', '-s': 'sender', '-timeout': '40s' }
+
+properties:
+    dependencies:
+        - python : autobahn.websocket
+        - python : requests
+        - python : twisted
+        - python : starpy
+        - app : sipp
+        - asterisk : res_http_websocket
+        - asterisk : res_ari_events
+        - asterisk : res_ari_channels
+        - asterisk : chan_pjsip
+        - asterisk : res_pjsip_messaging
+        - asterisk : app_confbridge
+        - asterisk : bridge_softmix
+    tags:
+        - ARI
+        - pjsip
