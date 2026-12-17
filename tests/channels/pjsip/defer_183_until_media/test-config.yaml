@@ -1,0 +1,39 @@
+testinfo:
+    summary: 'Test defer_183_until_media'
+    description: |
+        'The caller endpoint has defer_183_until_media=yes. In the first
+        iteration the callee answers 183 with SDP at once, 180 two seconds
+        later, and starts RTP one second after that, before 200. The caller
+        must get a single 180 without SDP, then a single 183 with SDP once
+        the callee media has started, then the 200. In the second iteration
+        the callee only rings, and the caller must get a 180 without SDP,
+        then the 200.'
+
+test-modules:
+    test-object:
+        config-section: test-object-config
+        typename: 'sipp.SIPpTestCase'
+
+test-object-config:
+    memcheck-delay-stop: 7
+    fail-on-any: True
+    test-iterations:
+        -
+            scenarios:
+                - { 'key-args': {'scenario': 'uac_early_media.xml', '-i': '127.0.0.1', '-p': '5061', '-mp': '6100', '-s': 'early_media'} }
+                - { 'key-args': {'scenario': 'uas_early_media.xml', '-i': '127.0.0.1', '-p': '5700', '-mp': '6200'} }
+        -
+            scenarios:
+                - { 'key-args': {'scenario': 'uac_ringing.xml', '-i': '127.0.0.1', '-p': '5061', '-mp': '6100', '-s': 'ringing'} }
+                - { 'key-args': {'scenario': 'uas_ringing.xml', '-i': '127.0.0.1', '-p': '5701', '-mp': '6300'} }
+
+properties:
+    dependencies:
+        - sipp :
+            version : 'v3.5'
+            feature : 'PCAP'
+        - asterisk : 'res_pjsip'
+        - asterisk : 'chan_pjsip'
+        - asterisk : 'app_dial'
+    tags:
+        - pjsip

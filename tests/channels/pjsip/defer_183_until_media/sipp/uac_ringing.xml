@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<!-- Caller with defer_183_until_media=yes. The callee only rings.
+     Expect 180 without SDP, then 200. -->
+<scenario name="uac_ringing">
+	<send retrans="500"><![CDATA[
+
+			INVITE sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			From: "Caller" <sip:caller@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+			To: <sip:[service]@[remote_ip]:[remote_port]>
+			Call-ID: [call_id]
+			CSeq: 1 INVITE
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Type: application/sdp
+			Content-Length: [len]
+
+			v=0
+			o=- 1 1 IN IP[local_ip_type] [local_ip]
+			s=-
+			c=IN IP[local_ip_type] [local_ip]
+			t=0 0
+			m=audio [media_port] RTP/AVP 0
+			a=rtpmap:0 PCMU/8000
+
+		]]></send>
+
+	<recv response="100" optional="true"/>
+
+	<recv response="180">
+		<action>
+			<ereg regexp="m=audio" search_in="body" check_it_inverse="true" assign_to="sdp_in_180"/>
+		</action>
+	</recv>
+	<Reference variables="sdp_in_180"/>
+
+	<recv response="200" rrs="true"/>
+
+	<send><![CDATA[
+
+			ACK [next_url] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			[last_From:]
+			[last_To:]
+			[routes]
+			Call-ID: [call_id]
+			CSeq: 1 ACK
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Length: 0
+
+		]]></send>
+
+	<pause milliseconds="500"/>
+
+	<send retrans="500"><![CDATA[
+
+			BYE [next_url] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			[last_From:]
+			[last_To:]
+			[routes]
+			Call-ID: [call_id]
+			CSeq: 2 BYE
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Length: 0
+
+		]]></send>
+
+	<recv response="200"/>
+</scenario>
