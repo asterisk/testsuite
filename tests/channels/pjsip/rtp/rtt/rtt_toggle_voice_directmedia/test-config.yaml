@@ -1,0 +1,16 @@
+testinfo:
+    summary: 'Bidirectional RTT Ping-Pong Test but with toggling RTT capabilities off and then on.  This test verifies that RTT media is relayed after switching RTT off and then on and Direct Media is enabled.'
+    description: 'Verifies T.140 RTT media relay between 101 and 102 after toggling RTT capabilities.'
+test-modules:
+    test-object:
+        config-section: rtt-test
+        typename: run-test.RTTTest
+rtt-test:
+    asterisk-instances: 1
+    timeout: 70
+properties:
+    dependencies:
+        - python : 'twisted'
+        - app : 'pjsua'        
+    tags:
+        - pjsip

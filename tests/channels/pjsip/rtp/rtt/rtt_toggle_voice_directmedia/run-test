@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+import sys
+import logging
+import gc
+
+from asterisk.test_case import TestCase
+from twisted.internet import reactor, task
+import pjsua2 as pj
+
+LOGGER = logging.getLogger(__name__)
+
+# Test Payload Strings
+en_txt = "Real-time text (RTT) transmitted"
+gr_txt = "πραγματικό κείμενο σε χρόνο"
+de_txt = "Echtzeittext übertragen"
+cn_txt = "已发送实时文本"
+am_txt = "Իրական ժամանակի տեքստ"
+hi_txt = "वास्तविक समय का पाठ"
+wakeup_txt = " "
+
+TX_LOG_BUFFER = ""
+RX_LOG_BUFFER = ""
+
+
+class MyCall(pj.Call):
+    def __init__(self, acc, call_id=pj.PJSUA_INVALID_ID, is_rx=False):
+        if call_id != pj.PJSUA_INVALID_ID and call_id < 0:
+            raise ValueError(f"Invalid PJSUA call_id: {call_id}")
+        super().__init__(acc, call_id)
+        self.is_rx = is_rx
+        self.media_ready = False
+        self.text_active = False
+        self.restoration_text_seen = False
+
+    def onCallState(self, prm):
+        ci = self.getInfo()
+        LOGGER.info(f"Call state changed to: {ci.stateText} (Code: {ci.state})")
+        if ci.state == pj.PJSIP_INV_STATE_DISCONNECTED:
+            inst = getattr(ToggleRttTest, "instance", None)
+            if inst and not inst.shutting_down and not inst.finished and inst.test_phase not in ("IDLE", "DONE"):
+                inst.test_phase = "DONE"
+                reactor.callLater(0.5, inst.finish)
+
+    def onCallMediaState(self, prm):
+        ci = self.getInfo()
+        LOGGER.info("Media state update received.")
+        has_active_text = False
+        has_active_audio = False
+
+        for mi in ci.media:
+            if mi.status == pj.PJSUA_CALL_MEDIA_ACTIVE:
+                if mi.type == pj.PJMEDIA_TYPE_AUDIO:
+                    has_active_audio = True
+                elif mi.type == pj.PJMEDIA_TYPE_TEXT:
+                    has_active_text = True
+
+        LOGGER.info(f"Media Status -> Audio Active: {has_active_audio}, Text Active: {has_active_text}")
+        inst = getattr(ToggleRttTest, "instance", None)
+        if not inst or inst.shutting_down:
+            return
+
+        if has_active_text:
+            self.media_ready = True
+            self.text_active = True
+            if inst.test_phase in ("WAITING_FOR_RTT_RESTORATION", "RTT_RESTORED"):
+                self.restoration_text_seen = True
+            reactor.callLater(0, inst.send_rtt_payload, self, wakeup_txt)
+            if inst.test_phase == "WAITING_FOR_INIT":
+                inst.test_phase = "INIT_READY"
+                reactor.callLater(2, inst.send_en, 0)
+            elif inst.test_phase == "WAITING_FOR_RTT_RESTORATION":
+                inst.maybe_schedule_restored_de(0, inst._restore_gen)
+        else:
+            self.text_active = False
+
+    def onCallRxText(self, prm):
+        global TX_LOG_BUFFER, RX_LOG_BUFFER
+        decoded_text = prm.text.strip()
+        LOGGER.info(f"RTT RECEIVED [{'RX (102)' if self.is_rx else 'TX (101)'}]: {decoded_text}")
+
+        inst = getattr(ToggleRttTest, "instance", None)
+        if inst and inst.test_phase in ("WAITING_FOR_RTT_RESTORATION", "RTT_RESTORED"):
+            self.media_ready = True
+            self.text_active = True
+            self.restoration_text_seen = True
+
+        if self.is_rx:
+            RX_LOG_BUFFER += f" Incoming text: {decoded_text}\n"
+        else:
+            TX_LOG_BUFFER += f" Incoming text: {decoded_text}\n"
+
+
+class MyAccount(pj.Account):
+    def __init__(self, is_rx=False):
+        super().__init__()
+        self.is_rx = is_rx
+
+    def onIncomingCall(self, prm):
+        inst = ToggleRttTest.instance
+        if not inst or inst.shutting_down or inst.finished:
+            return
+        if prm.callId < 0 or prm.callId >= 4:
+            LOGGER.warning(f"Ignoring incoming call with invalid callId={prm.callId}")
+            return
+        LOGGER.info("Incoming call detected on Receiver account (102). Auto-answering...")
+        call = MyCall(self, prm.callId, True)
+        op = pj.CallOpParam()
+        op.statusCode = 200
+        call.answer(op)
+        inst.rx_call = call
+
+
+class ToggleRttTest(TestCase):
+    instance = None
+
+    def __init__(self):
+        super().__init__()
+        ToggleRttTest.instance = self
+        self.reactor_timeout = 90
+        self.create_asterisk(count=1)
+        self.ast[0].all_out = True
+
+        self.test_phase = "IDLE"
+        self.passed = False
+        self.shutting_down = False
+        self.finished = False
+        self._stopped = False
+        self._restore_timer = None
+        self._restore_gen = 0
+        self.ep = None
+        self.tx_acc = None
+        self.rx_acc = None
+        self.tx_call = None
+        self.rx_call = None
+        self.pjsua_poller = None
+
+    def _cancel_restore_timer(self):
+        if self._restore_timer and self._restore_timer.active():
+            self._restore_timer.cancel()
+        self._restore_timer = None
+
+    def run(self):
+        super().run()
+        LOGGER.info("Starting Asterisk and scheduling PJSUA2 RTT Toggle Test...")
+        self.ast[0].cli_exec("rtp set debug on")
+        self.ast[0].cli_exec("pjsip set logger on")
+        reactor.callLater(3, self.start_pjsua)
+
+    def start_pjsua(self):
+        if self.shutting_down:
+            return
+        self.ep = pj.Endpoint()
+        self.ep.libCreate()
+
+        ep_cfg = pj.EpConfig()
+        ep_cfg.uaConfig.maxCalls = 4
+        ep_cfg.medConfig.noVad = True
+        ep_cfg.medConfig.quality = 10
+        ep_cfg.medConfig.maxMediaPorts = 32
+        ep_cfg.medConfig.srtpMode = pj.PJMEDIA_SRTP_OPTIONAL
+        ep_cfg.medConfig.srtpSecureSignaling = 0
+        ep_cfg.logConfig.level = 5
+        ep_cfg.logConfig.consoleLevel = 0
+
+        self.ep.libInit(ep_cfg)
+
+        tcfg_tx = pj.TransportConfig()
+        tcfg_tx.port = 5065
+        tcfg_tx.boundAddress = "127.0.0.1"
+        self.ep.transportCreate(pj.PJSIP_TRANSPORT_UDP, tcfg_tx)
+        self.ep.transportCreate(pj.PJSIP_TRANSPORT_TCP, tcfg_tx)
+
+        tcfg_rx = pj.TransportConfig()
+        tcfg_rx.port = 5066
+        tcfg_rx.boundAddress = "127.0.0.1"
+        self.ep.transportCreate(pj.PJSIP_TRANSPORT_UDP, tcfg_rx)
+        self.ep.transportCreate(pj.PJSIP_TRANSPORT_TCP, tcfg_rx)
+
+        self.ep.libStart()
+        self.ep.audDevManager().setNullDev()
+
+        def poll_pjsua_events():
+            if self.ep and not self.shutting_down:
+                self.ep.libHandleEvents(0)
+
+        self.pjsua_poller = task.LoopingCall(poll_pjsua_events)
+        self.pjsua_poller.start(0.020)
+
+        rx_cfg = pj.AccountConfig()
+        rx_cfg.idUri = "sip:102@127.0.0.1"
+        rx_cfg.regConfig.registrarUri = ""
+        rx_cfg.sipConfig.proxies.append("sip:127.0.0.1:5060;lr")
+        rx_cfg.mediaConfig.srtpUse = pj.PJMEDIA_SRTP_DISABLED
+        rx_cfg.mediaConfig.srtpSecureSignaling = 0
+
+        self.rx_acc = MyAccount(True)
+        self.rx_acc.create(rx_cfg)
+
+        tx_cfg = pj.AccountConfig()
+        tx_cfg.idUri = "sip:101@127.0.0.1"
+        tx_cfg.regConfig.registrarUri = ""
+        tx_cfg.sipConfig.proxies.append("sip:127.0.0.1:5060;lr")
+        tx_cfg.mediaConfig.srtpUse = pj.PJMEDIA_SRTP_DISABLED
+        tx_cfg.mediaConfig.srtpSecureSignaling = 0
+
+        self.tx_acc = MyAccount(False)
+        self.tx_acc.create(tx_cfg)
+
+        reactor.callLater(2, self.make_call)
+
+    def make_call(self):
+        if self.shutting_down:
+            return
+        LOGGER.info("Dialing 102 via Asterisk at 127.0.0.1:5060...")
+        self.tx_call = MyCall(self.tx_acc, is_rx=False)
+        prm = pj.CallOpParam(True)
+        dst_uri = "sip:102@127.0.0.1:5060"
+        self.test_phase = "WAITING_FOR_INIT"
+        try:
+            self.tx_call.makeCall(dst_uri, prm)
+        except Exception as e:
+            LOGGER.error(f"makeCall failed: {e}")
+
+    def _both_text_ready(self):
+        return bool(
+            self.tx_call
+            and self.rx_call
+            and self.tx_call.isActive()
+            and self.rx_call.isActive()
+            and self.tx_call.media_ready
+            and self.rx_call.media_ready
+            and self.tx_call.text_active
+            and self.rx_call.text_active
+        )
+
+    def _both_restored_text_seen(self):
+        return bool(
+            self.tx_call
+            and self.rx_call
+            and self.tx_call.isActive()
+            and self.rx_call.isActive()
+            and self.tx_call.text_active
+            and self.rx_call.text_active
+            and self.tx_call.restoration_text_seen
+            and self.rx_call.restoration_text_seen
+        )
+
+    def maybe_schedule_restored_de(self, attempt=0, gen=None):
+        if gen is None:
+            gen = self._restore_gen
+        if self.shutting_down or gen != self._restore_gen or self.test_phase != "WAITING_FOR_RTT_RESTORATION":
+            return
+        self._restore_timer = None
+        tx_seen = bool(self.tx_call and self.tx_call.restoration_text_seen and self.tx_call.text_active)
+        rx_seen = bool(self.rx_call and self.rx_call.restoration_text_seen and self.rx_call.text_active)
+        if tx_seen and rx_seen:
+            self.test_phase = "RTT_RESTORED"
+            LOGGER.info("Both TX and RX restored active text; scheduling 'German' after settle delay...")
+            self._restore_timer = reactor.callLater(2.5, self.step_de, 0)
+            return
+        if attempt < 10:
+            LOGGER.info(
+                f"Waiting for restored text media (attempt {attempt + 1}/10): "
+                f"tx_seen={tx_seen}, rx_seen={rx_seen}"
+            )
+            self._restore_timer = reactor.callLater(0.5, self.maybe_schedule_restored_de, attempt + 1, gen)
+            return
+        LOGGER.warning(
+            f"Proceeding to 'German' after wait (tx_seen={tx_seen}, rx_seen={rx_seen})"
+        )
+        self.test_phase = "RTT_RESTORED"
+        self._restore_timer = reactor.callLater(0.5, self.step_de, 0)
+
+    def send_rtt_payload(self, call_obj, txt_payload):
+        if self.shutting_down or not call_obj:
+            return
+        try:
+            if not call_obj.isActive():
+                return
+            ci = call_obj.getInfo()
+            if ci.state != pj.PJSIP_INV_STATE_CONFIRMED:
+                return
+            prm = pj.CallSendTextParam()
+            prm.text = txt_payload
+            call_obj.sendText(prm)
+        except Exception as e:
+            LOGGER.error(f"sendText Error: {e}")
+
+    def send_en(self, attempt=0):
+        if self.shutting_down:
+            return
+        if not self._both_text_ready():
+            if attempt < 10:
+                LOGGER.info(f"Waiting for TX/RX text media before sending 'English' (attempt {attempt + 1})...")
+                reactor.callLater(0.5, self.send_en, attempt + 1)
+                return
+            LOGGER.warning("TX/RX text media not marked ready before 'English'; sending anyway.")
+        LOGGER.info("101 writing 'English'...")
+        self.send_rtt_payload(self.tx_call, en_txt)
+        reactor.callLater(2, self.step_gr)
+
+    def step_gr(self):
+        if self.shutting_down:
+            return
+        LOGGER.info("102 writing 'Greek'...")
+        self.send_rtt_payload(self.rx_call, gr_txt)
+        reactor.callLater(2, self.switch_to_voice_only)
+
+    def switch_to_voice_only(self):
+        if self.shutting_down or not self.tx_call:
+            return
+        LOGGER.info("Disabling Text Stream (audioCount=1, textCount=0)")
+        try:
+            if self.tx_call.isActive():
+                prm = pj.CallOpParam(True)
+                prm.opt.audioCount = 1
+                prm.opt.textCount = 0
+                self.tx_call.reinvite(prm)
+        except Exception as e:
+            LOGGER.error(f"Failed switch to voice-only: {e}")
+        reactor.callLater(4, self.switch_back_to_rtt)
+
+    def switch_back_to_rtt(self):
+        if self.shutting_down or not self.tx_call:
+            return
+        LOGGER.info("Re-enabling Text Stream (audioCount=1, textCount=1)")
+        self._cancel_restore_timer()
+        self._restore_gen += 1
+        gen = self._restore_gen
+        for c in (self.tx_call, self.rx_call):
+            if c:
+                c.restoration_text_seen = False
+        self.test_phase = "WAITING_FOR_RTT_RESTORATION"
+        try:
+            if self.tx_call.isActive():
+                prm = pj.CallOpParam(True)
+                prm.opt.audioCount = 1
+                prm.opt.textCount = 1
+                self.tx_call.reinvite(prm)
+        except Exception as e:
+            LOGGER.error(f"Failed switch back to RTT: {e}")
+        self._restore_timer = reactor.callLater(2.0, self.maybe_schedule_restored_de, 0, gen)
+
+    #def step_wakeup102(self):
+    #    LOGGER.info("102 wakeup'...")
+    #    self.send_rtt_payload(self.tx_call, wakeup_txt)
+
+    #def step_wakeup101(self):
+    #    LOGGER.info("101 wakeup'...")
+    #    self.send_rtt_payload(self.rx_call, wakeup_txt)
+
+    def step_de(self, attempt=0):
+        if self.shutting_down:
+            return
+        if not self._both_restored_text_seen():
+            if attempt < 12:
+                LOGGER.info(f"Waiting for both TX and RX restored text media before 'German' (attempt {attempt + 1})...")
+                reactor.callLater(0.5, self.step_de, attempt + 1)
+                return
+            LOGGER.warning("TX/RX restored text media not both confirmed before 'German'; sending anyway.")
+        LOGGER.info("101 writing 'German'...")
+        self.send_rtt_payload(self.tx_call, de_txt)
+        reactor.callLater(2, self.step_cn)
+
+    def step_cn(self):
+        if self.shutting_down:
+            return
+        LOGGER.info("102 writing 'Chinese'...")
+        self.send_rtt_payload(self.rx_call, cn_txt)
+        reactor.callLater(2, self.step_am)
+
+    def step_am(self):
+        if self.shutting_down:
+            return
+        LOGGER.info("101 writing 'Armenian'...")
+        self.send_rtt_payload(self.tx_call, am_txt)
+        reactor.callLater(2, self.step_hi)
+
+    def step_hi(self):
+        if self.shutting_down:
+            return
+        LOGGER.info("102 writing 'Hindi'...")
+        self.send_rtt_payload(self.rx_call, hi_txt)
+        reactor.callLater(2, self.finish)
+
+    def finish(self):
+        if self.finished:
+            return
+        self.finished = True
+        self.shutting_down = True
+        self._cancel_restore_timer()
+        LOGGER.info("Verifying message exchange...")
+
+        rx_saw_english = en_txt in RX_LOG_BUFFER
+        tx_saw_greek = gr_txt in TX_LOG_BUFFER
+        rx_saw_german = de_txt in RX_LOG_BUFFER
+        tx_saw_chinese = cn_txt in TX_LOG_BUFFER
+        rx_saw_armenian = am_txt in RX_LOG_BUFFER
+        tx_saw_hindi = hi_txt in TX_LOG_BUFFER
+        LOGGER.info(
+            f"Check flags -> en:{rx_saw_english} gr:{tx_saw_greek} "
+            f"de:{rx_saw_german} cn:{tx_saw_chinese} am:{rx_saw_armenian} hi:{tx_saw_hindi}"
+        )
+        if rx_saw_english and tx_saw_greek and rx_saw_german and tx_saw_chinese and rx_saw_armenian and tx_saw_hindi:
+            LOGGER.info(">>> SUCCESS: Full RTT Exchange Confirmed! <<<")
+            self.passed = True
+        else:
+            LOGGER.error(">>> FAILURE: Missing RTT frames! <<<")
+            self.passed = False
+
+        self.stop_reactor()
+
+    def stop_reactor(self):
+        if self._stopped:
+            return
+        self._stopped = True
+        self.shutting_down = True
+        self._cancel_restore_timer()
+
+        try:
+            if self.pjsua_poller and self.pjsua_poller.running:
+                self.pjsua_poller.stop()
+        except Exception:
+            pass
+
+        prm = pj.CallOpParam(True)
+        for call_obj in (self.tx_call, self.rx_call):
+            if call_obj:
+                try:
+                    if call_obj.isActive():
+                        call_obj.hangup(prm)
+                except Exception:
+                    pass
+
+        if self.ep:
+            for _ in range(5):
+                try:
+                    self.ep.libHandleEvents(10)
+                except Exception:
+                    break
+
+        tx_call = self.tx_call
+        rx_call = self.rx_call
+        tx_acc = self.tx_acc
+        rx_acc = self.rx_acc
+        self.tx_call = None
+        self.rx_call = None
+        self.tx_acc = None
+        self.rx_acc = None
+
+        for obj in (tx_call, rx_call, tx_acc, rx_acc):
+            if obj is not None:
+                try:
+                    obj.thisown = 0
+                except Exception:
+                    pass
+                try:
+                    del obj
+                except Exception:
+                    pass
+        gc.collect()
+
+        if self.ep:
+            try:
+                self.ep.libDestroy()
+            except Exception:
+                pass
+            self.ep = None
+
+        super().stop_reactor()
+
+
+def main():
+    test = ToggleRttTest()
+    reactor.run()
+    return 0 if test.passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
