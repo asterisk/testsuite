@@ -78,3 +78,4 @@ tests:
     - test: 'content_disposition'
     - test: 'reinvite_after_bye'
     - test: 'sdp_mandatory_lines'
+    - test: 'defer_183_until_media'

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<!-- Caller with defer_183_until_media=yes. The callee sends 183 with SDP
+     at once, 180 two seconds later and RTP one second after that. Expect
+     one 180 without SDP at once, then one 183 with SDP no sooner than 2.5
+     seconds later, then 200. -->
+<scenario name="uac_early_media">
+	<send retrans="500"><![CDATA[
+
+			INVITE sip:[service]@[remote_ip]:[remote_port] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			From: "Caller" <sip:caller@[local_ip]:[local_port]>;tag=[pid]SIPpTag00[call_number]
+			To: <sip:[service]@[remote_ip]:[remote_port]>
+			Call-ID: [call_id]
+			CSeq: 1 INVITE
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Type: application/sdp
+			Content-Length: [len]
+
+			v=0
+			o=- 1 1 IN IP[local_ip_type] [local_ip]
+			s=-
+			c=IN IP[local_ip_type] [local_ip]
+			t=0 0
+			m=audio [media_port] RTP/AVP 0
+			a=rtpmap:0 PCMU/8000
+
+		]]></send>
+
+	<recv response="100" optional="true"/>
+
+	<recv response="180">
+		<action>
+			<ereg regexp="m=audio" search_in="body" check_it_inverse="true" assign_to="sdp_in_180"/>
+			<gettimeofday assign_to="t180_s,t180_us"/>
+		</action>
+	</recv>
+	<Reference variables="sdp_in_180"/>
+
+	<recv response="183">
+		<action>
+			<ereg regexp="m=audio" search_in="body" check_it="true" assign_to="sdp_in_183"/>
+			<gettimeofday assign_to="t183_s,t183_us"/>
+			<subtract assign_to="t183_s" variable="t180_s"/>
+			<subtract assign_to="t183_us" variable="t180_us"/>
+			<divide assign_to="t183_us" value="1000000"/>
+			<add assign_to="t183_s" variable="t183_us"/>
+			<test assign_to="too_early" variable="t183_s" compare="less_than" value="2.5"/>
+		</action>
+	</recv>
+	<Reference variables="sdp_in_183"/>
+
+	<nop next="fail" test="too_early"/>
+
+	<recv response="200" rrs="true"/>
+
+	<send><![CDATA[
+
+			ACK [next_url] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			[last_From:]
+			[last_To:]
+			[routes]
+			Call-ID: [call_id]
+			CSeq: 1 ACK
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Length: 0
+
+		]]></send>
+
+	<pause milliseconds="500"/>
+
+	<send retrans="500"><![CDATA[
+
+			BYE [next_url] SIP/2.0
+			Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+			[last_From:]
+			[last_To:]
+			[routes]
+			Call-ID: [call_id]
+			CSeq: 2 BYE
+			Contact: <sip:caller@[local_ip]:[local_port]>
+			Max-Forwards: 70
+			Content-Length: 0
+
+		]]></send>
+
+	<recv response="200" next="end"/>
+
+	<!-- 183 came before the callee's media: fail the call -->
+	<label id="fail"/>
+	<recv response="999" timeout="100"/>
+
+	<label id="end"/>
+</scenario>
