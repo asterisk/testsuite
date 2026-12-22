@@ -1,0 +1,91 @@
+testinfo:
+    summary: 'Test that a resource list refresh does not bring back replaced unsolicited MWI.'
+    description: |
+        'An endpoint has unsolicited MWI for mb100, mb101 and mb102, with
+        mwi_subscribe_replaces_unsolicited enabled and aggregate_mwi disabled.
+        It subscribes to a resource list with a100 (mb100) and a101 (mb101).
+        The list is then changed to a100 and a102 (mb102) and the
+        subscription is refreshed. The list NOTIFYs must have the right
+        resources before and after the change.
+
+        After the refresh, a second contact registers. It must get exactly one
+        unsolicited NOTIFY: mb101, which left the list. Before the fix, the
+        shutdown of the old list brought back unsolicited MWI for mb100 and
+        the new list did not replace it, and mb102 had been replaced while
+        the new list was only being checked and was then brought back, so
+        both were sent twice (asterisk/asterisk#2381).
+
+        Note, this test disables initial unsolicited at startup in order to
+        make the test a bit more deterministic.'
+
+properties:
+    dependencies:
+        - python: 'twisted'
+        - python: 'starpy'
+        - asterisk: 'res_pjsip'
+        - asterisk: 'res_pjsip_pubsub'
+        - asterisk: 'res_pjsip_mwi'
+        - asterisk: 'res_mwi_external'
+        - asterisk: 'res_mwi_external_ami'
+        - sipp:
+            version: 'v3.0'
+    tags:
+        - pjsip
+
+test-modules:
+    add-test-to-search-path: 'True'
+    test-object:
+        config-section: 'sipp-config'
+        typename: 'sipp.SIPpTestCase'
+    modules:
+        -
+            config-section: 'event-action-config'
+            typename: 'pluggable_modules.EventActionModule'
+
+sipp-config:
+    reactor-timeout: 60
+    test-iterations:
+        -
+            scenarios:
+                # Contact 1 (port 5062) answers any unsolicited NOTIFYs.
+                - { 'key-args': {'scenario': 'unsolicited-contact1.xml', '-i': '127.0.0.1', '-p': '5062', '-m': '20', '-timeout': '45'} }
+                # Contact 2 (port 5063) must get exactly one unsolicited
+                # NOTIFY (mb101). The call count is set higher than that, so
+                # an extra NOTIFY fails the scenario. SIPp must error on
+                # timeout, so no NOTIFY at all fails the test too.
+                - { 'key-args': {'scenario': 'unsolicited-contact2.xml', '-i': '127.0.0.1', '-p': '5063', '-m': '4', '-timeout': '45'}, 'ordered-args': ['-timeout_error'] }
+                - { 'key-args': {'scenario': 'list.xml', '-i': '127.0.0.1', '-p': '5061', '-timeout': '45'}, 'ordered-args': ['-timeout_error'] }
+
+event-action-config:
+    -
+        ami-start:
+        ami-actions:
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb100'
+                    NewMessages: 1
+                    OldMessages: 0
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb101'
+                    NewMessages: 2
+                    OldMessages: 0
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb102'
+                    NewMessages: 3
+                    OldMessages: 0
+    -
+        ami-events:
+            conditions:
+                match:
+                    Event: 'PeerStatus'
+                    Peer: 'PJSIP/trigger'
+                    PeerStatus: 'Reachable'
+            count: 1
+        callback:
+            module: 'list_change'
+            method: 'change_list'

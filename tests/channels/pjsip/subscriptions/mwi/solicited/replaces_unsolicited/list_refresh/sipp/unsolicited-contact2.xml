@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+
+<!-- Contact 2 registers after the list refresh. It must get exactly one
+     unsolicited NOTIFY: mb101 (2/0), the only mailbox no longer in the list.
+     mb100 (4/0) and mb102 (3/0) are in the list, so they must not send
+     unsolicited MWI. -->
+<scenario name="Unsolicited contact 2">
+
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="message-summary" check_it="true" search_in="hdr" header="Event" assign_to="event" />
+      <ereg regexp="terminated" check_it="true" search_in="hdr" header="Subscription-State" assign_to="state" />
+      <ereg regexp="Voice-Message: 2\/0" check_it="true" search_in="body" assign_to="vm" />
+      <assignstr assign_to="call_num" value="[call_number]" />
+      <todouble assign_to="count" variable="call_num" />
+      <test assign_to="expected" variable="count" compare="equal" value="1" />
+      <test assign_to="greater" variable="count" compare="greater_than" value="1" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <nop condexec="greater">
+    <action>
+      <error message="Received too many out of call NOTIFYs ([call_id])" />
+    </action>
+  </nop>
+
+  <!-- Wait long enough for any wrong NOTIFY to arrive -->
+  <pause milliseconds="6000" />
+
+  <nop condexec="expected">
+    <action>
+      <log message="call count met stopping test" />
+      <exec int_cmd="stop_gracefully" />
+    </action>
+  </nop>
+
+  <Reference variables="event,state,vm" />
+
+</scenario>
