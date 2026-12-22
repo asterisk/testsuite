@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+
+<scenario name="List refresh">
+
+  <!-- Wait for the mailboxes to be updated -->
+  <pause milliseconds="3000" />
+
+  <!-- Register contact 1 (port 5062). Each mailbox sends unsolicited MWI. -->
+  <send retrans="500">
+    <![CDATA[
+
+      REGISTER sip:[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: "alice" <sip:alice@[local_ip]:[local_port]>;tag=[call_number]
+      To: "alice" <sip:alice@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 1 REGISTER
+      Max-Forwards: 70
+      Contact: <sip:alice@[local_ip]:5062;transport=[transport]>
+      Expires: 60
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200" />
+
+  <pause milliseconds="3000" />
+
+  <!-- Subscribe to the list a100,a101. This replaces the unsolicited MWI
+       for mb100 and mb101. mb102 stays unsolicited. -->
+  <send retrans="500">
+    <![CDATA[
+
+      SUBSCRIBE sip:mwilist@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: "alice" <sip:alice@[local_ip]:[local_port]>;tag=[call_number]
+      To: <sip:mwilist@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 1 SUBSCRIBE
+      Contact: "alice" <sip:alice@[local_ip]:[local_port]>
+      Max-Forwards: 70
+      Event: message-summary
+      Expires: 60
+      Supported: eventlist
+      Accept: application/simple-message-summary, multipart/related, application/rlmi+xml
+      Allow-Events: message-summary
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200">
+    <action>
+      <ereg regexp="(;tag=.*)" header="To:" search_in="hdr" check_it="true" assign_to="to_tag"/>
+    </action>
+  </recv>
+
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="message-summary" check_it="true" search_in="hdr" header="Event" assign_to="event" />
+      <ereg regexp="active" check_it="true" search_in="hdr" header="Subscription-State" assign_to="state" />
+      <ereg regexp="sip:a100@" check_it="true" search_in="body" assign_to="res1" />
+      <ereg regexp="sip:a101@" check_it="true" search_in="body" assign_to="res2" />
+      <ereg regexp="sip:a102@" check_it_inverse="true" search_in="body" assign_to="res3" />
+      <ereg regexp="Voice-Message: 1\/0 " check_it="true" search_in="body" assign_to="vm1" />
+      <ereg regexp="Voice-Message: 2\/0 " check_it="true" search_in="body" assign_to="vm2" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <pause milliseconds="1000" />
+
+  <!-- Register the trigger endpoint. Its PeerStatus event makes the test
+       change the list to a100,a102 and reload res_pjsip. Only when the reload
+       is done, the test updates mb100 to 4/0. -->
+  <send retrans="500">
+    <![CDATA[
+
+      REGISTER sip:[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: "trigger" <sip:trigger@[local_ip]:[local_port]>;tag=[call_number]
+      To: "trigger" <sip:trigger@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 2 REGISTER
+      Max-Forwards: 70
+      Contact: <sip:trigger@[local_ip]:5064;transport=[transport]>
+      Expires: 60
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200" />
+
+  <!-- The mb100 update tells us that the changed list is loaded -->
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="sip:a100@" check_it="true" search_in="body" assign_to="res1" />
+      <ereg regexp="Voice-Message: 4\/0 " check_it="true" search_in="body" assign_to="vm1" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <pause milliseconds="1000" />
+
+  <!-- Refresh the list subscription. Asterisk sees the changed list, shuts
+       down the old one (which brings back unsolicited MWI for mb100 and
+       mb101) and sets up the new one (mb100 and mb102). -->
+  <send retrans="500">
+    <![CDATA[
+
+      SUBSCRIBE sip:mwilist@[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: "alice" <sip:alice@[local_ip]:[local_port]>;tag=[call_number]
+      To: <sip:mwilist@[remote_ip]:[remote_port]>[$to_tag]
+      Call-ID: [call_id]
+      CSeq: 2 SUBSCRIBE
+      Contact: "alice" <sip:alice@[local_ip]:[local_port]>
+      Max-Forwards: 70
+      Event: message-summary
+      Expires: 60
+      Supported: eventlist
+      Accept: application/simple-message-summary, multipart/related, application/rlmi+xml
+      Allow-Events: message-summary
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200" />
+
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="message-summary" check_it="true" search_in="hdr" header="Event" assign_to="event" />
+      <ereg regexp="active" check_it="true" search_in="hdr" header="Subscription-State" assign_to="state" />
+      <ereg regexp="sip:a100@" check_it="true" search_in="body" assign_to="res1" />
+      <ereg regexp="sip:a102@" check_it="true" search_in="body" assign_to="res2" />
+      <ereg regexp="sip:a101@" check_it_inverse="true" search_in="body" assign_to="res3" />
+      <ereg regexp="Voice-Message: 4\/0 " check_it="true" search_in="body" assign_to="vm1" />
+      <ereg regexp="Voice-Message: 3\/0 " check_it="true" search_in="body" assign_to="vm2" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <pause milliseconds="3000" />
+
+  <!-- Register contact 2 (port 5063). Only mb101 (no longer in the list)
+       may send unsolicited MWI now. Before the fix, mb100 (kept in the list)
+       and mb102 (added to the list) sent it as well. -->
+  <send retrans="500">
+    <![CDATA[
+
+      REGISTER sip:[remote_ip]:[remote_port] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: "alice" <sip:alice@[local_ip]:[local_port]>;tag=[call_number]
+      To: "alice" <sip:alice@[remote_ip]:[remote_port]>
+      Call-ID: [call_id]
+      CSeq: 3 REGISTER
+      Max-Forwards: 70
+      Contact: <sip:alice@[local_ip]:5063;transport=[transport]>
+      Expires: 60
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <recv response="200" />
+
+  <pause milliseconds="3000" />
+
+  <Reference variables="event,state,to_tag,res1,res2,res3,vm1,vm2" />
+
+</scenario>
