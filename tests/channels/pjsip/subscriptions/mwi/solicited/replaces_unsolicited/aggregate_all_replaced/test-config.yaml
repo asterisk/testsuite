@@ -1,0 +1,82 @@
+testinfo:
+    summary: 'Test that no unsolicited MWI is sent once a SUBSCRIBE replaced a whole aggregate.'
+    description: |
+        'With mwi_subscribe_replaces_unsolicited and aggregate_mwi enabled,
+        and all of the endpoint's mailboxes on the AOR, a solicited
+        subscription replaces the whole aggregated unsolicited subscription.
+
+        The contact registers, subscribes, and registers again while
+        subscribed. The second REGISTER must not send an unsolicited NOTIFY.
+        It used to send one with 0/0 for the empty aggregate, turning the
+        message light off (asterisk/asterisk#2381). A mailbox change while
+        subscribed is only sent in the dialog. After unsubscribing, the
+        unsolicited subscription is recreated and sends the real count.
+
+        Note, this test disables initial unsolicited at startup in order to
+        make the test a bit more deterministic.'
+
+properties:
+    dependencies:
+        - python: 'twisted'
+        - python: 'starpy'
+        - asterisk: 'res_pjsip'
+        - asterisk: 'res_pjsip_mwi'
+        - asterisk: 'res_mwi_external'
+        - asterisk: 'res_mwi_external_ami'
+        - sipp:
+            version: 'v3.0'
+    tags:
+        - pjsip
+
+test-modules:
+    test-object:
+        config-section: 'sipp-config'
+        typename: 'sipp.SIPpTestCase'
+    modules:
+        -
+            config-section: 'event-action-config'
+            typename: 'pluggable_modules.EventActionModule'
+
+sipp-config:
+    reactor-timeout: 60
+    test-iterations:
+        -
+            scenarios:
+                # Unsolicited MWI (port 5062). Exactly 2 NOTIFYs are expected, see
+                # the scenario. The call count is one higher, so an extra NOTIFY
+                # fails the scenario. SIPp must error on timeout, so a missing
+                # NOTIFY fails it too.
+                - { 'key-args': {'scenario': 'unsolicited.xml', '-i': '127.0.0.1', '-p': '5062', '-m': '3', '-timeout': '45'}, 'ordered-args': ['-timeout_error'] }
+                - { 'key-args': {'scenario': 'solicited.xml', '-i': '127.0.0.1', '-p': '5061', '-timeout': '45'}, 'ordered-args': ['-timeout_error'] }
+
+event-action-config:
+    -
+        ami-start:
+        ami-actions:
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb1'
+                    NewMessages: 1
+                    OldMessages: 1
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb2'
+                    NewMessages: 2
+                    OldMessages: 2
+    -
+        ami-events:
+            conditions:
+                match:
+                    Event: 'PeerStatus'
+                    Peer: 'PJSIP/trigger'
+                    PeerStatus: 'Reachable'
+            count: 1
+        ami-actions:
+            -
+                action:
+                    Action: 'MWIUpdate'
+                    Mailbox: 'mb1'
+                    NewMessages: 4
+                    OldMessages: 1
