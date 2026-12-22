@@ -4,6 +4,7 @@ tests:
     - test: 'message_basic_drop_options'
     - test: 'message_context'
     - test: 'message_cust_hdr'
+    - test: 'message_content_type_params'
     - test: 'message_from'
     - test: 'message_in_dialog'
     - test: 'message_retrans'
