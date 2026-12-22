@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+
+<!-- Contact 1 gets unsolicited MWI at the first REGISTER and when the old
+     list is shut down. How many is not checked here: this scenario only
+     answers them. -->
+<scenario name="Unsolicited contact 1">
+
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="message-summary" check_it="true" search_in="hdr" header="Event" assign_to="event" />
+      <assignstr assign_to="call_num" value="[call_number]" />
+      <todouble assign_to="count" variable="call_num" />
+      <test assign_to="first" variable="count" compare="equal" value="1" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <!-- The first call keeps the scenario running until the test is done -->
+  <pause milliseconds="20000" />
+
+  <nop condexec="first">
+    <action>
+      <exec int_cmd="stop_gracefully" />
+    </action>
+  </nop>
+
+  <Reference variables="event" />
+
+</scenario>
