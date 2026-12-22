@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+
+<!-- The mailbox counts change while subscribed, so the counts show whether
+     each NOTIFY was sent at the right time. A NOTIFY sent while subscribed
+     would be the second one and not have 6/3. -->
+<scenario name="Unsolicited">
+
+  <recv request="NOTIFY">
+    <action>
+      <ereg regexp="message-summary" check_it="true" search_in="hdr" header="Event" assign_to="event" />
+      <ereg regexp="terminated" check_it="true" search_in="hdr" header="Subscription-State" assign_to="state" />
+      <ereg regexp="Voice-Message: ([0-9]+\/[0-9]+)" check_it="true" search_in="body" assign_to="vm,counts" />
+      <!-- Each NOTIFY is a new call, so the call number tells which one this is -->
+      <assignstr assign_to="call_num" value="[call_number]" />
+      <todouble assign_to="count" variable="call_num" />
+      <test assign_to="notify1" variable="count" compare="equal" value="1" />
+      <test assign_to="notify2" variable="count" compare="equal" value="2" />
+      <test assign_to="greater" variable="count" compare="greater_than" value="2" />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+
+      SIP/2.0 200 OK
+      [last_Via:]
+      [last_From:]
+      [last_To:]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Contact: <sip:[local_ip]:[local_port];transport=[transport]>
+      Content-Length: 0
+
+    ]]>
+  </send>
+
+  <!-- Fail the scenario if we've received more than the expected number of calls -->
+  <nop condexec="greater">
+    <action>
+      <error message="Received too many out of call NOTIFYs ([$counts])" />
+    </action>
+  </nop>
+
+  <!-- First REGISTER: mb1 (1/1) and mb2 (2/2) -->
+  <nop condexec="notify1">
+    <action>
+      <strcmp assign_to="diff" variable="counts" value="3/3" />
+      <test assign_to="wrong" variable="diff" compare="not_equal" value="0" />
+    </action>
+  </nop>
+
+  <!-- After unsubscribing: mb1 (now 4/1) and mb2 (2/2) -->
+  <nop condexec="notify2">
+    <action>
+      <strcmp assign_to="diff" variable="counts" value="6/3" />
+      <test assign_to="wrong" variable="diff" compare="not_equal" value="0" />
+    </action>
+  </nop>
+
+  <!-- Fail the scenario if the counts are not the expected ones. SIPp ignores
+       a failed check_it in a nop, so an explicit error is needed. -->
+  <nop condexec="wrong">
+    <action>
+      <error message="Unsolicited NOTIFY [$call_num] has wrong counts ([$counts])" />
+    </action>
+  </nop>
+
+  <!-- Wait long enough for any extra NOTIFY to arrive -->
+  <pause milliseconds="6000" />
+
+  <!-- Stop the scenario gracefully if this was the last expected NOTIFY.
+       Note, doing this stops the test in a non-failure mode. -->
+  <nop condexec="notify2">
+    <action>
+      <log message="call count met stopping test" />
+      <exec int_cmd="stop_gracefully" />
+    </action>
+  </nop>
+
+  <Reference variables="event,state,vm" />
+
+</scenario>
