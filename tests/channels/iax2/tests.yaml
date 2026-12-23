@@ -5,3 +5,4 @@ tests:
     - test: 'basic-call'
     - test: 'hangupcause'
     - test: 'acl_call'
+    - test: 'jb_sched_deadlock'
