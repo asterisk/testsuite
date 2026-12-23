@@ -1,0 +1,85 @@
+testinfo:
+    summary: 'Test IAX2 jitterbuffer scheduler under worker thread exhaustion'
+    description: |
+        'Initiates an IAX2 call with continuous bidirectional audio through a
+        UDP proxy that injects short decrementing-timestamp mini-frame bursts,
+        between two Asterisk instances configured with jitterbuffer=yes,
+        forcejitterbuffer=yes, iaxthreadcount=1, and iaxmaxthreadcount=0.
+        Every out-of-order frame inserts at the head of the jitterbuffer
+        (returning JB_SCHED) and calls update_jbsched() -> ast_sched_replace()
+        while holding iaxsl[callno], colliding with get_from_jb() on sched_run
+        when no idle IAX2 worker thread is available. The call must complete
+        and hang up cleanly without deadlocking.'
+
+properties:
+    dependencies:
+        - python: 'twisted'
+        - python: 'starpy'
+        - asterisk: 'chan_iax2'
+        - asterisk: 'app_milliwatt'
+        - asterisk: 'func_timeout'
+    tags:
+        - iax2
+
+test-modules:
+    add-test-to-search-path: 'True'
+    test-object:
+        config-section: test-object-config
+        typename: 'test_case.TestCaseModule'
+    modules:
+        -
+            config-section: udp-proxy
+            typename: 'iax2_reorder_proxy.IAX2ReorderProxy'
+        -
+            config-section: originator
+            typename: 'pluggable_modules.Originator'
+        -
+            config-section: ami-config
+            typename: 'ami.AMIEventModule'
+        -
+            config-section: hangup-monitor
+            typename: 'pluggable_modules.HangupMonitor'
+
+test-object-config:
+    asterisk-instances: 2
+    connect-ami: True
+    reactor-timeout: 20
+
+udp-proxy:
+    listen-port: 4571
+    peer-a-host: '127.0.0.1'
+    peer-a-port: 4570
+    peer-b-host: '127.0.0.1'
+    peer-b-port: 4569
+    burst-size: 15
+    spacing-ms: 1.2
+
+originator:
+    trigger: 'ami_connect'
+    id: '0'
+    channel: 'IAX2/guest@127.0.0.1:4571/1000'
+    context: 'iaxtest'
+    exten: '1000'
+    priority: '1'
+    async: 'True'
+
+ami-config:
+    -
+        id: '0'
+        type: 'headermatch'
+        count: '1'
+        conditions:
+            match:
+                Event: 'Hangup'
+                Channel: 'IAX2/127.0.0.1:4571-.*'
+    -
+        id: '1'
+        type: 'headermatch'
+        count: '1'
+        conditions:
+            match:
+                Event: 'Hangup'
+                Channel: 'IAX2/127.0.0.1:4571-.*'
+
+hangup-monitor:
+    ids: ['0', '1']
