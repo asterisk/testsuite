@@ -1,0 +1,46 @@
+testinfo:
+    summary: 'Keep Content-Type parameters on an outbound MESSAGE.'
+    description: |
+        'Verifies that parameters of a Content-Type passed to MessageSend,
+         such as charset, are kept on an outbound out-of-dialog PJSIP MESSAGE
+         instead of being reduced to the bare type and subtype. An AMI
+         MessageSend sets Content-Type "text/plain; charset=UTF-8"; the
+         receiving SIPp scenario fails unless the MESSAGE still carries the
+         charset parameter.'
+
+properties:
+    dependencies:
+        - app: 'sipp'
+        - asterisk: 'res_pjsip'
+        - asterisk: 'res_pjsip_messaging'
+    tags:
+        - pjsip
+
+test-modules:
+    test-object:
+        config-section: test-object-config
+        typename: 'sipp.SIPpTestCase'
+    modules:
+        -
+            config-section: ami-config
+            typename: 'pluggable_modules.EventActionModule'
+
+test-object-config:
+    reactor-timeout: 15
+    connect-ami: true
+    stop-after-scenarios: true
+    test-iterations:
+        -
+            scenarios:
+                - {'key-args': {'scenario': 'message_recv.xml', '-p': '5062'}}
+
+ami-config:
+    -
+        ami-start:
+        ami-actions:
+            action:
+                Action: 'MessageSend'
+                To: 'pjsip:user1'
+                From: 'sip:sender@asterisk'
+                Body: 'charset parameter test'
+                Variable: 'Content-Type=text/plain; charset=UTF-8'

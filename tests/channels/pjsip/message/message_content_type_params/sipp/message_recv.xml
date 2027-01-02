@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+
+<scenario name="Receive outbound MESSAGE and verify Content-Type parameters">
+  <recv request="MESSAGE" crlf="true">
+    <action>
+      <!-- Fail the scenario unless the Content-Type kept its charset
+           parameter.  pjsip may print the media type with or without a
+           space after the semicolon, so allow either. -->
+      <ereg search_in="hdr" header="Content-Type:"
+            regexp="text/plain; ?charset=UTF-8"
+            check_it="true" assign_to="1" />
+      <log message="Received MESSAGE Content-Type: [$1]." />
+    </action>
+  </recv>
+
+  <send>
+    <![CDATA[
+      SIP/2.0 202 Accepted
+      [last_Via:]
+      [last_From:]
+      [last_To:];tag=[call_number]
+      [last_Call-ID:]
+      [last_CSeq:]
+      Allow: MESSAGE
+      Content-Length: 0
+
+    ]]>
+  </send>
+</scenario>
